@@ -35,7 +35,6 @@ func addCommand(
 			`git-profile add`,
 			`git-profile add my-profile user.email work@example.com`,
 			`git-profile add my-profile user.name "John Doe"`,
-			`git-profile config`,
 			`git-profile add my-profile user.signingkey AAAAAAAA`,
 		),
 		Args: func(_ *cobra.Command, args []string) error {
