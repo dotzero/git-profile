@@ -59,20 +59,26 @@ git-profile add work user.email work@example.com
 git-profile add work user.signingkey AAAAAAAA
 ```
 
+Select additional keys with `git-profile config` before adding them.
+
 Run without arguments to start interactive mode:
 
 ```bash
 git-profile add
 ```
 
-Interactive mode asks for:
-- profile name
-- `user.name`
-- `user.email`
-- `user.signingkey`
+Interactive mode asks for a profile name and values for every config key selected with `git-profile config`.
+`user.name` and `user.email` are always selected and required. Other values are optional; leave one empty to remove that key from the profile. For an existing profile, current values are prefilled.
 
-For an existing profile, current values are prefilled.
-For a new profile, empty fields are skipped.
+### `config`
+
+Choose which supported Git config keys are managed and requested when creating or updating profiles:
+
+```bash
+git-profile config
+```
+
+The selection is saved globally in the config file. `user.name` and `user.email` are always managed and cannot be removed. Selecting `commit.gpgsign` also selects `user.signingkey`. Existing profiles remain intact, but `use` applies only keys in the current managed-key selection.
 
 ### `list`
 
@@ -176,6 +182,7 @@ By default, Git Profile looks for profiles in this order:
 
 New installs create the XDG config file in the map-based format.
 Existing `~/.gitprofile` files stay in the legacy array-based format and are not rewritten in place.
+The global `managedKeys` setting is stored alongside `profiles`; older config files default to the required identity keys and preserve keys already present in existing profiles.
 
 To copy a legacy config to the XDG path in map format:
 
@@ -191,6 +198,8 @@ You can override the path with:
 ```bash
 git-profile --config /path/to/file add work user.email work@example.com
 ```
+
+Paths are normalized for the current operating system, and `~` paths are expanded for both slash styles.
 
 ## Shell Completion
 

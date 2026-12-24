@@ -179,6 +179,7 @@ func TestUseWithGit(t *testing.T) {
 			}
 
 			cfg := config.New()
+			cfg.SetManagedKeys([]string{"user.signingkey", "core.autocrlf"})
 			cfg.Store("work", "user.name", "Work")
 			cfg.Store("work", "user.email", "work@example.com")
 			cfg.Store("work", "user.signingkey", "WORK_KEY")
@@ -216,4 +217,23 @@ func TestUseWithGit(t *testing.T) {
 			is.Equal(gotGlobal, globalConfig)
 		})
 	}
+}
+
+func TestManagedProfileEntriesExcludesUnselectedKeys(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cfg.SetManagedKeys([]string{"core.editor"})
+
+	filtered := managedProfileEntries(cfg, config.Entry{
+		"user.name":    "Jane Doe",
+		"user.email":   "jane@example.com",
+		"core.editor":  "vim",
+		"push.default": "simple",
+	})
+
+	is.Equal(filtered, config.Entry{
+		"user.name":   "Jane Doe",
+		"user.email":  "jane@example.com",
+		"core.editor": "vim",
+	})
 }

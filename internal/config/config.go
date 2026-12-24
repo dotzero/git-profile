@@ -22,7 +22,8 @@ type Entry map[string]string
 
 // Config is the config storage
 type Config struct {
-	Profiles map[string]Entry `json:"profiles"`
+	Profiles    map[string]Entry `json:"profiles"`
+	ManagedKeys []string         `json:"managedKeys"`
 
 	// legacy is true when the loaded file uses the array-based format.
 	// Legacy files keep that format on save.
@@ -32,8 +33,74 @@ type Config struct {
 // New initializes and returns a new Config
 func New() *Config {
 	return &Config{
-		Profiles: make(map[string]Entry),
+		Profiles:    make(map[string]Entry),
+		ManagedKeys: DefaultManagedKeys(),
 	}
+}
+
+const (
+	userNameKey  = "user.name"
+	userEmailKey = "user.email"
+)
+
+var availableManagedKeys = []string{
+	userNameKey,
+	userEmailKey,
+	"user.signingkey",
+	"user.nickname",
+	"user.useconfigonly",
+	"core.autocrlf",
+	"core.editor",
+	"core.filemode",
+	"core.ignorecase",
+	"core.whitespace",
+	"commit.gpgsign",
+	"push.default",
+	"init.defaultbranch",
+}
+
+// AvailableManagedKeys returns the Git config keys offered by the config command.
+func AvailableManagedKeys() []string {
+	return append([]string(nil), availableManagedKeys...)
+}
+
+// DefaultManagedKeys returns keys that are always managed.
+func DefaultManagedKeys() []string {
+	return []string{userNameKey, userEmailKey}
+}
+
+// SetManagedKeys stores the selected keys and always includes required keys.
+func (c *Config) SetManagedKeys(keys []string) {
+	c.ManagedKeys = normalizeManagedKeys(keys)
+}
+
+// GetManagedKeys returns the configured keys without exposing the stored slice.
+func (c *Config) GetManagedKeys() []string {
+	return normalizeManagedKeys(c.ManagedKeys)
+}
+
+func normalizeManagedKeys(keys []string) []string {
+	result := DefaultManagedKeys()
+	seen := map[string]bool{
+		userNameKey:  true,
+		userEmailKey: true,
+	}
+
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" || seen[key] {
+			continue
+		}
+
+		seen[key] = true
+		result = append(result, key)
+	}
+
+	if seen["commit.gpgsign"] && !seen["user.signingkey"] {
+		result = append(result, "user.signingkey")
+	}
+
+	return result
 }
 
 // DefaultPath resolves the default config file path.
@@ -108,7 +175,7 @@ func ExpandPath(path string) (string, error) {
 		return "", fmt.Errorf("empty path")
 	}
 
-	if path == "~" || strings.HasPrefix(path, "~/") {
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~\\") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
@@ -118,7 +185,8 @@ func ExpandPath(path string) (string, error) {
 			return home, nil
 		}
 
-		return filepath.Join(home, path[2:]), nil
+		relative := strings.ReplaceAll(path[2:], `\`, "/")
+		return filepath.Join(home, filepath.FromSlash(relative)), nil
 	}
 
 	return filepath.Clean(path), nil
@@ -188,6 +256,8 @@ func (c *Config) Store(profile string, key string, value string) {
 
 // Save stores profiles to json file
 func (c *Config) Save(filename string) error {
+	c.ManagedKeys = normalizeManagedKeys(c.ManagedKeys)
+
 	if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil { //nolint:gosec
 		return err
 	}
@@ -225,6 +295,7 @@ func (c *Config) Load(filename string) (err error) {
 
 	c.legacy = legacy
 	c.Profiles = make(map[string]Entry)
+	c.ManagedKeys = nil
 
 	if legacy {
 		oldCfg := oldconfig.New()
@@ -240,6 +311,11 @@ func (c *Config) Load(filename string) (err error) {
 			}
 		}
 
+		if len(oldCfg.ManagedKeys) == 0 {
+			oldCfg.ManagedKeys = c.inferManagedKeys()
+		}
+		c.ManagedKeys = normalizeManagedKeys(oldCfg.ManagedKeys)
+
 		return nil
 	}
 
@@ -251,12 +327,17 @@ func (c *Config) Load(filename string) (err error) {
 	if c.Profiles == nil {
 		c.Profiles = make(map[string]Entry)
 	}
+	if len(c.ManagedKeys) == 0 {
+		c.ManagedKeys = c.inferManagedKeys()
+	}
+	c.ManagedKeys = normalizeManagedKeys(c.ManagedKeys)
 
 	return nil
 }
 
 func (c *Config) saveLegacy(filename string) error {
 	oldCfg := oldconfig.New()
+	oldCfg.ManagedKeys = normalizeManagedKeys(c.ManagedKeys)
 
 	for profileName, entries := range c.Profiles {
 		keys := make([]string, 0, len(entries))
@@ -275,6 +356,23 @@ func (c *Config) saveLegacy(filename string) error {
 	}
 
 	return oldCfg.Save(filename)
+}
+
+func (c *Config) inferManagedKeys() []string {
+	keys := make(map[string]bool)
+	for _, entries := range c.Profiles {
+		for key := range entries {
+			keys[key] = true
+		}
+	}
+
+	inferred := make([]string, 0, len(keys))
+	for key := range keys {
+		inferred = append(inferred, key)
+	}
+	sort.Strings(inferred)
+
+	return inferred
 }
 
 func xdgConfigPath() (string, error) {

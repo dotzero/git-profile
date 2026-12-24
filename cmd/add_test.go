@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -75,15 +76,15 @@ func TestAddInteractiveStoresOnlyChangedFilledValues(t *testing.T) {
 		},
 		func(initial ui.ProfileFormData, _ io.Reader, _ io.Writer) (ui.ProfileFormData, error) {
 			is.Equal(initial.Profile, "work")
-			is.Equal(initial.UserName, "Jane Doe")
-			is.Equal(initial.UserEmail, "old@example.com")
-			is.Equal(initial.UserSigningKey, "")
+			is.Equal(initial.Values[userNameKey], "Jane Doe")
+			is.Equal(initial.Values[userEmailKey], "old@example.com")
 
 			return ui.ProfileFormData{
-				Profile:        "work",
-				UserName:       "Jane Doe",
-				UserEmail:      "new@example.com",
-				UserSigningKey: "",
+				Profile: "work",
+				Values: map[string]string{
+					userNameKey:  "Jane Doe",
+					userEmailKey: "new@example.com",
+				},
 			}, nil
 		},
 	)
@@ -99,6 +100,150 @@ func TestAddInteractiveStoresOnlyChangedFilledValues(t *testing.T) {
 	is.Equal(cfg.StoreCalls()[0].Value, "new@example.com")
 	is.Equal(len(cfg.SaveCalls()), 1)
 	is.Equal(trim(b.String()), "Successfully updated `work` profile.")
+}
+
+func TestAddInteractivePromptsAndStoresConfiguredKeys(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cfg.SetManagedKeys([]string{"core.editor"})
+	filename := filepath.Join(t.TempDir(), "profiles.json")
+	cmd := Add(cfg)
+	cmd.SetOut(io.Discard)
+
+	err := profileUpdateEntries(
+		cmd,
+		cfg,
+		filename,
+		func(_ io.Reader, _ io.Writer) (string, error) {
+			return "work", nil
+		},
+		func(initial ui.ProfileFormData, _ io.Reader, _ io.Writer) (ui.ProfileFormData, error) {
+			is.Equal(initial.ManagedKeys, []string{"user.name", "user.email", "core.editor"})
+			return ui.ProfileFormData{
+				Profile: "work",
+				Values: map[string]string{
+					"user.name":   "Jane Doe",
+					"user.email":  "jane@example.com",
+					"core.editor": "vim",
+				},
+			}, nil
+		},
+	)
+
+	is.NoErr(err)
+	entries, ok := cfg.Lookup("work")
+	is.True(ok)
+	is.Equal(entries["user.name"], "Jane Doe")
+	is.Equal(entries["user.email"], "jane@example.com")
+	is.Equal(entries["core.editor"], "vim")
+}
+
+func TestAddInteractiveClearsOptionalKeyWhenEmpty(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cfg.SetManagedKeys([]string{"user.signingkey"})
+	cfg.Store("work", "user.name", "Jane Doe")
+	cfg.Store("work", "user.email", "jane@example.com")
+	cfg.Store("work", "user.signingkey", "OLD_KEY")
+
+	cmd := Add(cfg)
+	cmd.SetOut(io.Discard)
+	filename := filepath.Join(t.TempDir(), "profiles.json")
+
+	err := profileUpdateEntries(
+		cmd,
+		cfg,
+		filename,
+		func(_ io.Reader, _ io.Writer) (string, error) {
+			return "work", nil
+		},
+		func(initial ui.ProfileFormData, _ io.Reader, _ io.Writer) (ui.ProfileFormData, error) {
+			is.Equal(initial.Values["user.signingkey"], "OLD_KEY")
+			return ui.ProfileFormData{
+				Profile: "work",
+				Values: map[string]string{
+					"user.name":       "Jane Doe",
+					"user.email":      "jane@example.com",
+					"user.signingkey": "",
+				},
+			}, nil
+		},
+	)
+
+	is.NoErr(err)
+	entries, ok := cfg.Lookup("work")
+	is.True(ok)
+	_, hasSigningKey := entries["user.signingkey"]
+	is.True(!hasSigningKey)
+}
+
+func TestAddRejectsUnmanagedKey(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cmd := Add(cfg)
+	cmd.SetOut(io.Discard)
+	filename := filepath.Join(t.TempDir(), "profiles.json")
+
+	err := profileUpdateEntry(cmd, cfg, filename, "work", "user.signingkey", "KEY123")
+	is.True(err != nil)
+	is.True(strings.Contains(err.Error(), "not configured for management"))
+
+	_, ok := cfg.Lookup("work")
+	is.True(!ok)
+}
+
+func TestAddRejectsEmptyRequiredKey(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cmd := Add(cfg)
+	cmd.SetOut(io.Discard)
+	filename := filepath.Join(t.TempDir(), "profiles.json")
+
+	for _, key := range []string{userNameKey, userEmailKey} {
+		err := profileUpdateEntry(cmd, cfg, filename, "work", key, "   ")
+		is.True(err != nil)
+		is.True(strings.Contains(err.Error(), "cannot be empty"))
+	}
+
+	_, ok := cfg.Lookup("work")
+	is.True(!ok)
+}
+
+func TestAddInteractiveRejectsEmptyRequiredKeyWithoutMutatingConfig(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	cfg.Store("work", userNameKey, "Old Name")
+	cfg.Store("work", userEmailKey, "old@example.com")
+
+	cmd := Add(cfg)
+	cmd.SetOut(io.Discard)
+	filename := filepath.Join(t.TempDir(), "profiles.json")
+
+	err := profileUpdateEntries(
+		cmd,
+		cfg,
+		filename,
+		func(_ io.Reader, _ io.Writer) (string, error) {
+			return "work", nil
+		},
+		func(_ ui.ProfileFormData, _ io.Reader, _ io.Writer) (ui.ProfileFormData, error) {
+			return ui.ProfileFormData{
+				Profile: "work",
+				Values: map[string]string{
+					userNameKey:  "New Name",
+					userEmailKey: "",
+				},
+			}, nil
+		},
+	)
+
+	is.True(err != nil)
+	is.True(strings.Contains(err.Error(), "user.email cannot be empty"))
+
+	entries, ok := cfg.Lookup("work")
+	is.True(ok)
+	is.Equal(entries[userNameKey], "Old Name")
+	is.Equal(entries[userEmailKey], "old@example.com")
 }
 
 func TestAddInteractiveSkipsSaveWhenNothingChanged(t *testing.T) {
@@ -130,10 +275,11 @@ func TestAddInteractiveSkipsSaveWhenNothingChanged(t *testing.T) {
 			is.Equal(initial.Profile, "work")
 
 			return ui.ProfileFormData{
-				Profile:        "work",
-				UserName:       "Jane Doe",
-				UserEmail:      "work@example.com",
-				UserSigningKey: "",
+				Profile: "work",
+				Values: map[string]string{
+					userNameKey:  "Jane Doe",
+					userEmailKey: "work@example.com",
+				},
 			}, nil
 		},
 	)

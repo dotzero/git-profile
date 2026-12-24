@@ -18,6 +18,7 @@ func TestMigrateCommand(t *testing.T) {
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	legacyPath := filepath.Join(home, ".gitprofile")

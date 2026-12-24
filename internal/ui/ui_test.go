@@ -24,3 +24,28 @@ func TestIsAborted(t *testing.T) {
 	is.True(IsAborted(fmt.Errorf("wrapped: %w", huh.ErrUserAborted)))
 	is.True(!IsAborted(fmt.Errorf("other error")))
 }
+
+func TestEnsureRequiredKeys(t *testing.T) {
+	is := is.New(t)
+
+	is.Equal(ensureRequiredKeys([]string{"core.editor", "user.email", "core.editor"}), []string{
+		"user.name",
+		"user.email",
+		"core.editor",
+	})
+}
+
+func TestManagedKeysKeyMapShowsSpaceForToggle(t *testing.T) {
+	is := is.New(t)
+
+	keyMap := managedKeysKeyMap()
+
+	help := keyMap.MultiSelect.Toggle.Help()
+	is.Equal(help.Key, "space")
+	is.Equal(help.Desc, "toggle")
+
+	is.Equal(keyMap.Quit.Keys(), []string{"ctrl+c", "esc"})
+	quitHelp := keyMap.Quit.Help()
+	is.Equal(quitHelp.Key, "esc")
+	is.Equal(quitHelp.Desc, "cancel")
+}

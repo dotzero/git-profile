@@ -121,6 +121,64 @@ func TestStoreValue(t *testing.T) {
 	}
 }
 
+func TestManagedKeysDefaultRequiredKeysAndRoundTrip(t *testing.T) {
+	is := is.New(t)
+	cfg := New()
+	is.Equal(cfg.GetManagedKeys(), []string{"user.name", "user.email"})
+
+	cfg.SetManagedKeys([]string{"core.editor", "user.email", "user.name", "core.editor"})
+	is.Equal(cfg.GetManagedKeys(), []string{"user.name", "user.email", "core.editor"})
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	is.NoErr(cfg.Save(path))
+
+	loaded := New()
+	is.NoErr(loaded.Load(path))
+	is.Equal(loaded.GetManagedKeys(), []string{"user.name", "user.email", "core.editor"})
+}
+
+func TestManagedKeysSelectUserSigningKeyWithGpgSign(t *testing.T) {
+	is := is.New(t)
+	cfg := New()
+
+	cfg.SetManagedKeys([]string{"commit.gpgsign"})
+
+	is.Equal(cfg.GetManagedKeys(), []string{
+		"user.name",
+		"user.email",
+		"commit.gpgsign",
+		"user.signingkey",
+	})
+}
+
+func TestLoadMapFormatWithoutManagedKeysInfersExistingKeys(t *testing.T) {
+	is := is.New(t)
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	content := `{"profiles":{"work":{"user.name":"John Doe","user.email":"work@example.com","user.signingkey":"KEY123","core.editor":"vim"}}}`
+	is.NoErr(os.WriteFile(path, []byte(content), 0o600))
+
+	cfg := New()
+	cfg.SetManagedKeys([]string{"push.default"})
+	is.NoErr(cfg.Load(path))
+
+	is.Equal(cfg.GetManagedKeys(), []string{
+		"user.name",
+		"user.email",
+		"core.editor",
+		"user.signingkey",
+	})
+}
+
+func TestSaveAddsRequiredManagedKeys(t *testing.T) {
+	is := is.New(t)
+	cfg := &Config{Profiles: make(map[string]Entry)}
+	path := filepath.Join(t.TempDir(), "config.json")
+
+	is.NoErr(cfg.Save(path))
+	is.Equal(cfg.GetManagedKeys(), []string{"user.name", "user.email"})
+}
+
 func TestLoadLegacyDoesNotRewriteFile(t *testing.T) {
 	is := is.New(t)
 
@@ -149,6 +207,7 @@ func TestLoadLegacyDoesNotRewriteFile(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(cfg.Profiles["work"]["user.email"], "work@example.com")
 	is.Equal(cfg.Profiles["work"]["user.name"], "John Doe")
+	is.Equal(cfg.GetManagedKeys(), []string{"user.name", "user.email"})
 	is.True(cfg.legacy)
 
 	body, err := os.ReadFile(path)
@@ -186,14 +245,17 @@ func TestSaveLegacyKeepsArrayFormat(t *testing.T) {
 	body, err := os.ReadFile(path)
 	is.NoErr(err)
 
-	var decoded map[string]map[string][]map[string]string
+	var decoded struct {
+		Profiles    map[string][]map[string]string `json:"profiles"`
+		ManagedKeys []string                       `json:"managedKeys"`
+	}
 
 	err = json.Unmarshal(body, &decoded)
 	is.NoErr(err)
-	is.Equal(len(decoded["profiles"]["work"]), 2)
+	is.Equal(len(decoded.Profiles["work"]), 2)
 
 	keys := map[string]string{}
-	for _, entry := range decoded["profiles"]["work"] {
+	for _, entry := range decoded.Profiles["work"] {
 		keys[entry["key"]] = entry["value"]
 	}
 
@@ -247,6 +309,7 @@ func TestLoadSaveMapFormat(t *testing.T) {
 	err = cfg.Load(path)
 	is.NoErr(err)
 	is.True(!cfg.legacy)
+	cfg.SetManagedKeys([]string{"core.autocrlf"})
 
 	cfg.Store("work", "core.autocrlf", "input")
 	err = cfg.Save(path)
@@ -261,6 +324,7 @@ func TestLoadSaveMapFormat(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(decoded.Profiles["work"]["user.email"], "work@example.com")
 	is.Equal(decoded.Profiles["work"]["core.autocrlf"], "input")
+	is.Equal(decoded.ManagedKeys, []string{"user.name", "user.email", "core.autocrlf"})
 }
 
 func TestDefaultPathPrefersXDG(t *testing.T) {
@@ -268,7 +332,7 @@ func TestDefaultPathPrefersXDG(t *testing.T) {
 
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	xdgPath := filepath.Join(xdgHome, "git-profile", "config.json")
@@ -291,7 +355,7 @@ func TestDefaultPathFallsBackToLegacy(t *testing.T) {
 
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	legacyPath := filepath.Join(home, ".gitprofile")
@@ -308,7 +372,7 @@ func TestDefaultPathUsesXDGWhenMissing(t *testing.T) {
 
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	path, err := DefaultPath()
@@ -320,7 +384,7 @@ func TestExpandPath(t *testing.T) {
 	is := is.New(t)
 
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 
 	path, err := ExpandPath("~/profiles.json")
 	is.NoErr(err)
@@ -329,6 +393,14 @@ func TestExpandPath(t *testing.T) {
 	path, err = ExpandPath("~")
 	is.NoErr(err)
 	is.Equal(path, home)
+
+	path, err = ExpandPath("~" + string(filepath.Separator) + "profiles.json")
+	is.NoErr(err)
+	is.Equal(path, filepath.Join(home, "profiles.json"))
+
+	path, err = ExpandPath("~\\profiles.json")
+	is.NoErr(err)
+	is.Equal(path, filepath.Join(home, "profiles.json"))
 }
 
 func TestMigrate(t *testing.T) {
@@ -336,7 +408,7 @@ func TestMigrate(t *testing.T) {
 
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	legacyPath := filepath.Join(home, ".gitprofile")
@@ -397,7 +469,7 @@ func TestMigrateRefusesExistingXDG(t *testing.T) {
 
 	home := t.TempDir()
 	xdgHome := filepath.Join(home, "xdg")
-	t.Setenv("HOME", home)
+	setHomeEnv(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdgHome)
 
 	legacyPath := filepath.Join(home, ".gitprofile")
@@ -425,4 +497,10 @@ func TestMigrateRefusesExistingXDG(t *testing.T) {
 	err = json.Unmarshal(body, &decoded)
 	is.NoErr(err)
 	is.Equal(decoded.Profiles["work"]["user.email"], "a@b.c")
+}
+
+func setHomeEnv(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }
