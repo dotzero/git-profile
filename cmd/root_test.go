@@ -2,12 +2,17 @@ package cmd
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"charm.land/huh/v2"
 	"github.com/matryer/is"
+
+	"github.com/dotzero/git-profile/internal/config"
 )
 
 func TestRegisterFlagsAddsDirectoryFlag(t *testing.T) {
@@ -20,6 +25,67 @@ func TestRegisterFlagsAddsDirectoryFlag(t *testing.T) {
 
 	is.True(flag != nil)
 	is.Equal(flag.Shorthand, "C")
+}
+
+func TestConfigCommandPersistsGlobalManagedKeys(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	var output bytes.Buffer
+
+	cmd := configCommand(cfg, func(initial, available []string, _ io.Reader, _ io.Writer) ([]string, error) {
+		is.Equal(initial, []string{"user.name", "user.email"})
+		is.True(slices.Contains(available, "core.editor"))
+		return []string{"core.editor"}, nil
+	})
+	cmd.Flags().String("config", "", "")
+	cmd.SetOut(&output)
+	cmd.SetArgs([]string{"--config", path})
+
+	is.NoErr(cmd.Execute())
+	is.Equal(cfg.GetManagedKeys(), []string{"user.name", "user.email", "core.editor"})
+
+	loaded := config.New()
+	is.NoErr(loaded.Load(path))
+	is.Equal(loaded.GetManagedKeys(), []string{"user.name", "user.email", "core.editor"})
+	is.True(strings.Contains(output.String(), "Successfully updated managed Git config keys."))
+}
+
+func TestConfigCommandAbortDoesNotSave(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	var output bytes.Buffer
+
+	cmd := configCommand(cfg, func(_, _ []string, _ io.Reader, _ io.Writer) ([]string, error) {
+		return nil, huh.ErrUserAborted
+	})
+	cmd.Flags().String("config", "", "")
+	cmd.SetOut(&output)
+	cmd.SetArgs([]string{"--config", path})
+
+	is.NoErr(cmd.Execute())
+	is.True(strings.Contains(output.String(), "Config selection cancelled."))
+	_, err := os.Stat(path)
+	is.True(os.IsNotExist(err))
+}
+
+func TestConfigCommandReturnsErrorOnSaveFailure(t *testing.T) {
+	is := is.New(t)
+	cfg := config.New()
+	dirPath := t.TempDir()
+
+	cmd := configCommand(cfg, func(_, _ []string, _ io.Reader, _ io.Writer) ([]string, error) {
+		return []string{"core.editor"}, nil
+	})
+	cmd.Flags().String("config", "", "")
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--config", dirPath})
+
+	err := cmd.Execute()
+	is.True(err != nil)
+	is.True(strings.Contains(err.Error(), "unable to save config file"))
 }
 
 func TestServiceCommandsSkipConfig(t *testing.T) {

@@ -75,6 +75,7 @@ func profileApply(cmd *cobra.Command, cfg storage, v vcs, profile string) {
 		ui.PrintErrln(cmd, ui.ErrorStyle, "There is no profile with `%s` name", profile)
 		os.Exit(1)
 	}
+	entries = managedProfileEntries(cfg, entries)
 
 	err := profileCleanupCurrent(cfg, v, entries)
 	if err != nil {
@@ -97,6 +98,27 @@ func profileApply(cmd *cobra.Command, cfg storage, v vcs, profile string) {
 	}
 
 	ui.Println(cmd, ui.SuccessStyle, "Successfully applied `%s` profile to current git repository.", profile)
+}
+
+func managedProfileEntries(cfg storage, entries config.Entry) config.Entry {
+	settings, ok := cfg.(interface{ GetManagedKeys() []string })
+	if !ok {
+		return entries
+	}
+
+	managed := make(map[string]bool)
+	for _, key := range settings.GetManagedKeys() {
+		managed[key] = true
+	}
+
+	filtered := make(config.Entry)
+	for key, value := range entries {
+		if managed[key] {
+			filtered[key] = value
+		}
+	}
+
+	return filtered
 }
 
 func profileCleanupCurrent(cfg storage, v vcs, entries config.Entry) error {

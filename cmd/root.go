@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -9,7 +10,57 @@ import (
 
 	"github.com/dotzero/git-profile/internal/config"
 	"github.com/dotzero/git-profile/internal/git"
+	"github.com/dotzero/git-profile/internal/ui"
 )
+
+// Config returns `config` command
+func Config(cfg *config.Config) *cobra.Command {
+	return configCommand(cfg, ui.PromptManagedKeys)
+}
+
+// configCommand is the internal command implementation
+func configCommand(
+	cfg *config.Config,
+	selectKeys func([]string, []string, io.Reader, io.Writer) ([]string, error),
+) *cobra.Command {
+	return &cobra.Command{
+		Use:     "config",
+		Short:   "Select Git config keys managed by git-profile",
+		Long:    "Choose which Git config keys are prompted for and applied to profiles. user.name and user.email are always managed.",
+		Example: "git-profile config",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			filename, err := cmd.Flags().GetString("config")
+			if err != nil {
+				return err
+			}
+
+			selected, err := selectKeys(
+				cfg.GetManagedKeys(),
+				config.AvailableManagedKeys(),
+				cmd.InOrStdin(),
+				cmd.OutOrStdout(),
+			)
+			if err != nil {
+				if ui.IsAborted(err) {
+					ui.Println(cmd, ui.ErrorStyle, "Config selection cancelled.")
+					return nil
+				}
+
+				return fmt.Errorf("unable to select config keys: %w", err)
+			}
+
+			cfg.SetManagedKeys(selected)
+
+			if err = cfg.Save(filename); err != nil {
+				return fmt.Errorf("unable to save config file: %w", err)
+			}
+
+			ui.Println(cmd, ui.SuccessStyle, "Successfully updated managed Git config keys.\n")
+			return nil
+		},
+	}
+}
 
 // Cmd is a CLI app
 type Cmd struct {
@@ -85,6 +136,7 @@ func (c *Cmd) init() {
 	}
 
 	c.AddCommand(
+		Config(c.config),
 		Add(c.config),
 		Completion(&c.Command),
 		Current(c.config, c.git),

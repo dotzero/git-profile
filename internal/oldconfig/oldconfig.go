@@ -13,7 +13,8 @@ type OldEntry struct {
 
 // OldConfig is the legacy array-based config storage for ~/.gitprofile.
 type OldConfig struct {
-	Profiles map[string][]OldEntry `json:"profiles"`
+	Profiles    map[string][]OldEntry `json:"profiles"`
+	ManagedKeys []string              `json:"managedKeys,omitempty"`
 }
 
 // New initializes and returns a new OldConfig.
